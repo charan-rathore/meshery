@@ -266,3 +266,83 @@ describe('compatibilityAnalysisUtils', () => {
     });
   });
 });
+
+describe('buildCompatibilityAnalysis with design annotations', () => {
+  const annotation = {
+    id: 'ann-1',
+    displayName: 'note',
+    metadata: { isAnnotation: true },
+  };
+  const deployment = {
+    id: 'dep-1',
+    displayName: 'web',
+    component: { kind: 'Deployment', version: 'apps/v1' },
+  };
+  const selectedK8sConnections = [
+    { id: 'cluster-1', metadata: { name: 'dev-cluster', version: 'v1.29.0' } },
+    { id: 'cluster-2', metadata: { name: 'prod-cluster', version: 'v1.28.0' } },
+  ];
+
+  it('does not count a canvas annotation as an incomplete resource', () => {
+    const analysis = buildCompatibilityAnalysis({
+      design: { components: [deployment, annotation] },
+      dryRunResponse: {
+        web: {
+          'cluster-1': { success: true },
+          'cluster-2': { success: true },
+        },
+      },
+      selectedK8sConnections,
+    });
+
+    expect(analysis.metrics.totalResources).toBe(1);
+    expect(analysis.metrics.succeededCount).toBe(1);
+    expect(analysis.metrics.incompleteCount).toBe(0);
+    expect(analysis.resources.map((r) => r.resourceName)).toEqual(['web']);
+    analysis.clusterSummaries.forEach((summary) => {
+      expect(summary.incomplete).toBe(0);
+      expect(summary.total).toBe(1);
+    });
+    expect(analysis.nextSteps).not.toContain(
+      'Obtain validation results for unavailable or incomplete cluster dev-cluster.',
+    );
+    expect(analysis.nextSteps).not.toContain(
+      'Obtain validation results for unavailable or incomplete cluster prod-cluster.',
+    );
+  });
+
+  it('still marks a deployable component with no result as incomplete', () => {
+    const analysis = buildCompatibilityAnalysis({
+      design: { components: [deployment, annotation] },
+      dryRunResponse: {
+        web: {
+          'cluster-1': { success: true },
+        },
+      },
+      selectedK8sConnections,
+    });
+
+    expect(analysis.metrics.totalResources).toBe(1);
+    expect(analysis.metrics.incompleteCount).toBe(1);
+    const web = analysis.resources.find((r) => r.resourceName === 'web');
+    expect(web?.clusterResults['cluster-2']?.status).toBe('incomplete');
+    expect(analysis.nextSteps).toContain(
+      'Obtain validation results for unavailable or incomplete cluster prod-cluster.',
+    );
+    expect(analysis.nextSteps).not.toContain('Design is ready for deployment.');
+  });
+
+  it('reports nothing to validate for an annotation-only design', () => {
+    const analysis = buildCompatibilityAnalysis({
+      design: { components: [annotation] },
+      dryRunResponse: {},
+      selectedK8sConnections,
+    });
+
+    expect(analysis.metrics.totalResources).toBe(0);
+    expect(analysis.metrics.incompleteCount).toBe(0);
+    expect(analysis.resources).toHaveLength(0);
+    expect(analysis.nextSteps).toEqual(['No resources found to validate.']);
+    expect(analysis.nextSteps).not.toContain('Design is ready for deployment.');
+  });
+});

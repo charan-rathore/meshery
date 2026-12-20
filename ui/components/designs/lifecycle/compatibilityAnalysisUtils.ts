@@ -232,6 +232,12 @@ export function buildCompatibilityAnalysis({
   const allResourceNames: string[] = [];
 
   designComponents.forEach((comp: any) => {
+    // Annotations are notes on the canvas, not deployable resources. The dry-run
+    // stage sets them aside server-side (stages/provision.go), so there is no
+    // result for them to return and counting them marks every cluster incomplete.
+    if (comp?.metadata?.isAnnotation) {
+      return;
+    }
     const name = comp.displayName || comp.name || comp.id;
     if (name) {
       allResourceNames.push(name);
